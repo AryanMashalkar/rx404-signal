@@ -10,24 +10,29 @@
     <main id="app">
       <header class="top">
         <div class="brand">RX-404 <b>SIGNAL</b></div>
-        <div class="meta"><span id="tx">TRANSMISSION #—</span> · <span id="clock">00:00</span></div>
-        <button id="sound" class="pill" aria-pressed="false">🔇 Sound</button>
+        <div class="meta"><span id="tx">TX #—</span><span id="clock">00:00</span></div>
+        <button id="sound" class="pill" aria-pressed="false"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.5h3l4-3.5v12l-4-3.5H3z" fill="currentColor"/><path class="w1" d="M13 7.2a4 4 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path class="w2" d="M15.4 5a7.2 7.2 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path class="x" d="M13.5 7.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span id="soundLbl">Sound off</span></button>
       </header>
 
       <section id="intro" class="screen">
-        <p class="kicker" id="introKicker">TRANSMISSION #—</p>
         <h1 id="introTitle">Something is broadcasting over this subreddit.</h1>
+        <p class="byline" id="introKicker">Transmission #—</p>
+        <p class="night" id="night"></p>
         <p class="story" id="introStory"></p>
-        <div id="heard" class="heard" hidden><p class="kicker">THE STATION HEARD YOU</p><p id="heardText"></p><p id="heardReply" class="reply"></p></div>
-        <ul class="how">
+        <div id="heard" class="heard" hidden><p id="heardText"></p><p id="heardReply" class="reply"></p></div>
+        <div class="plate-instr">
+        <p class="plate-title">Operating instructions</p>
+        <ol class="how">
           <li><b>Hunt</b> three fragments of tonight's broadcast across the dial. Watch the waterfall, listen for the carrier.</li>
           <li><b>Decode</b> each one: a numbers voice, a morse lamp, or words and pictures painted into the static itself.</li>
           <li><b>Triangulate.</b> Your run adds a bearing to the community map. Every listener narrows down where the transmitter is.</li>
           <li><b>Talk back.</b> Leave a comment on tonight's post. Tomorrow the station answers the top one.</li>
-        </ul>
+        </ol>
+        </div>
         <p class="ops"><span id="introOps">—</span></p>
         <button id="start" class="big">Tune in</button>
-        <p class="hint">Best with sound. Every puzzle also works muted.</p>
+        <p class="hint">Best with sound. Every puzzle also works muted. Listeners say a second station hides somewhere on the dial, invisible on the waterfall.</p>
+        <button id="practice" class="link">Warm up on a training tape (not scored)</button>
         <details id="archive" hidden><summary>The log so far</summary><ol id="archiveList"></ol></details>
       </section>
 
@@ -42,7 +47,7 @@
             <canvas id="fall" width="360" height="160" aria-label="Waterfall: signal strength across the dial over time"></canvas>
             <div id="needle" aria-hidden="true"></div>
             <span class="glass" aria-hidden="true"></span>
-            <div id="hint" class="hint-drag" aria-hidden="true"><span>◀ drag to tune ▶</span></div>
+            <div id="hint" class="hint-drag" aria-hidden="true"><span>← drag to tune →</span></div>
             <div id="stamp" class="stamp" aria-hidden="true">LOCKED</div>
           </div>
           <div class="dialwin" aria-hidden="true"><div id="scale"></div><div id="dialNeedle"></div></div>
@@ -58,7 +63,7 @@
               <text x="60" y="44" text-anchor="middle" font-size="8" fill="#b3a493" letter-spacing="2">SIGNAL</text>
             </svg>
             <div class="readout"><span id="freq">15.00</span><small>MHz</small>
-              <div class="fine"><button id="down" class="pill" aria-label="Tune down">◀</button><button id="up" class="pill" aria-label="Tune up">▶</button></div>
+              <div class="fine"><button id="down" class="pill" aria-label="Tune down"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="up" class="pill" aria-label="Tune up"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4.5L13 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
             </div>
             <div id="knob" role="presentation"><i></i></div>
           </div>
@@ -68,8 +73,7 @@
 
         <div id="decode" class="card" hidden>
           <p id="prompt" class="prompt"></p>
-          <div id="lamp" aria-hidden="true"></div>
-          <p id="cue" class="cue" aria-live="polite"></p>
+          <div class="tape"><div id="lamp" aria-hidden="true"></div><p id="cue" class="cue" aria-live="polite"></p></div>
           <div id="choices" class="choices" hidden></div>
           <form id="answerForm" autocomplete="off">
             <input id="answer" inputmode="text" autocapitalize="characters" spellcheck="false" aria-label="Your decode" />
@@ -83,7 +87,6 @@
       </section>
 
       <section id="map" class="screen" hidden>
-        <p class="kicker">TRIANGULATE</p>
         <h2>Where is it broadcasting from?</h2>
         <p class="story" id="mapIntro">Each line is one listener's bearing to the transmitter. Yours is red. Tap where the lines cross.</p>
         <canvas id="mapc" width="720" height="720" aria-label="Community map of bearings"></canvas>
@@ -92,21 +95,33 @@
       </section>
 
       <section id="result" class="screen" hidden>
-        <p class="kicker" id="resKicker">BROADCAST RECOVERED</p>
-        <div class="score"><span id="resScore">—</span><small>/ 1000</small></div>
-        <p class="ops" id="resRank"></p>
-        <div class="parts">
-          <div><b id="pSpeed">—</b><small>speed</small></div>
-          <div><b id="pClean">—</b><small>clean decode</small></div>
-          <div><b id="pFix">—</b><small>fix accuracy</small></div>
+        <h2 id="resKicker">Broadcast recovered</h2>
+        <div class="slip">
+          <p class="sliphead">RX-404 listening log</p>
+          <dl>
+            <div><dt>Speed</dt><dd id="pSpeed">—</dd></div>
+            <div><dt>Clean decode</dt><dd id="pClean">—</dd></div>
+            <div><dt>Fix accuracy</dt><dd id="pFix">—</dd></div>
+            <div><dt>Night bonus</dt><dd id="pBonus">—</dd></div>
+            <div class="total"><dt>Logged</dt><dd><span id="resScore">—</span> <small id="resOut">pts</small></dd></div>
+          </dl>
+          <p class="ops" id="resRank"></p>
+          <p class="ops streakline" id="resStreak"></p>
         </div>
-        <blockquote id="broadcast"></blockquote>
+        <p id="rival" class="rival"></p>
         <button id="share" class="big">Copy my log for the comments</button>
-        <p class="ops" id="resStreak"></p>
-        <h3>Tonight's best operators</h3>
-        <ol id="top"></ol>
-        <canvas id="mapr" width="720" height="720" aria-label="Tonight's bearings and the transmitter"></canvas>
-        <p class="hint" id="next"></p>
+        <section class="reveal" aria-label="Where it was">
+          <h3>Where it was broadcasting from</h3>
+          <canvas id="mapr" width="720" height="720" aria-label="Tonight's bearings and the transmitter"></canvas>
+          <h3>Tonight's best operators</h3>
+          <ol id="top"></ol>
+        </section>
+        <details id="logbook" class="logbook"><summary>Your logbook <span id="logCount"></span></summary><div id="logGrid" class="loggrid"></div><p class="lognote">Every night's sign goes in your logbook. Collect all sixteen before the thirtieth night.</p></details>
+        <details class="logbook badgebox" open><summary>Badges <span id="badgeCount"></span></summary><ul id="badges" class="badges"></ul></details>
+        <details class="transcript"><summary>Read tonight's full broadcast</summary><blockquote id="broadcast"></blockquote></details>
+        <div class="tomorrowbox"><p id="tomorrow"></p>
+        <p class="hint" id="next"></p></div>
+        <button id="practice2" class="link">Play a training tape while you wait</button>
       </section>
     </main>
     <script type="module" src="./game.ts"></script>

@@ -29,7 +29,7 @@ fetch('/api/splash')
     const line = el('sLine');
     if (line) line.textContent = s.live ? (s.day > 1 ? genDay(s.day - 1).story : 'The relay station has been dark for eleven years. Tonight something switched it back on.') : 'This transmission has ended. See where it came from.';
     const ops = el('sOps');
-    if (ops) ops.textContent = (s.operators ? `${s.operators} listening tonight` : 'No one has found it yet tonight') + (s.streak ? ` · your streak ${s.streak}🔥` : '');
+    if (ops) ops.textContent = (s.operators ? `${s.operators} listening tonight` : 'No one has found it yet tonight') + (s.streak ? ` · streak ${s.streak} nights` : '');
     const go = el('go');
     if (go && s.solved) go.textContent = 'See tonight’s map';
   })

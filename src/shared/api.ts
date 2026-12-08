@@ -7,6 +7,7 @@ export type Result = {
   speed: number;
   clean: number;
   fix: number;
+  bonus?: number;
   ms: number;
   misses: number;
   assisted: boolean;
@@ -25,6 +26,8 @@ export type Me = {
   title: string;
   solved: boolean;
   result: Result | null;
+  logbook: { signs: string[]; stations: string[] };
+  badges: string[];
 };
 
 export type StateResponse = {
@@ -41,6 +44,9 @@ export type StateResponse = {
 };
 
 export type SolveRequest = { day: number; answers: string[]; ms: number; misses: number; assisted: boolean };
+export type StartRequest = { day: number };
+export type CheckRequest = { day: number; i: number; answer: string; assisted: boolean };
+export type CheckResponse = { type: 'check'; ok: boolean; correct: boolean; message?: string };
 export type SolveResponse = { type: 'solve'; ok: boolean; message?: string; bearings: Bearing[] };
 
 export type FixRequest = { day: number; x: number; y: number };
@@ -53,6 +59,9 @@ export type FixResponse = {
   top: LeaderRow[];
   streak: number;
   title: string;
+  logbook: { signs: string[]; stations: string[] };
+  badges: string[];
+  earned: string[]; // badges first earned on this fix
 };
 
 export type SplashResponse = { type: 'splash'; day: number; live: boolean; operators: number; streak: number; solved: boolean; callsign: string };

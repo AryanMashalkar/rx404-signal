@@ -1,6 +1,6 @@
 import { redis, reddit, context } from '@devvit/web/server';
 import type { Bearing, Heard, LeaderRow, Result } from '../../shared/api';
-import { rankName } from '../../shared/daily';
+import { fnv, rankName, rng } from '../../shared/daily';
 
 export const K = {
   solve: (d: number) => `d:${d}:solve`, // hash user -> json {ms,misses,assisted}
@@ -8,7 +8,48 @@ export const K = {
   results: (d: number) => `d:${d}:results`, // hash user -> json Result
   lb: (d: number) => `d:${d}:lb`, // zset user -> score
   user: (u: string) => `u:${u}`, // hash streak,last,best
+  run: (d: number) => `d:${d}:run`, // hash user -> json Run (server-timed, server-counted)
+  signs: (u: string) => `u:${u}:signs`, // hash sign -> day first logged
+  stations: (u: string) => `u:${u}:stations`, // hash callsign -> day first logged
+  badges: (u: string) => `u:${u}:badges`, // hash badge -> day earned
 };
+
+export type Run = { start: number; misses: number; assisted: boolean; step: number };
+
+export async function getRun(day: number, user: string): Promise<Run | null> {
+  const s = await redis.hGet(K.run(day), user);
+  if (!s) return null;
+  try {
+    return JSON.parse(s) as Run;
+  } catch {
+    return null;
+  }
+}
+
+export async function putRun(day: number, user: string, run: Run) {
+  await redis.hSet(K.run(day), { [user]: JSON.stringify(run) });
+}
+
+// The transmitter's real position comes from a secret that only the server knows,
+// so reading the client code can't give away where it is.
+let secretCache: string | null = null;
+export async function transmitterFor(day: number): Promise<{ x: number; y: number }> {
+  if (!secretCache) {
+    let s = await redis.get('secret:tx');
+    if (!s) {
+      s = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+      await redis.set('secret:tx', s);
+    }
+    secretCache = s;
+  }
+  const r = rng(fnv(`${secretCache}/tx/${day}`));
+  return { x: 0.32 + r() * 0.58, y: 0.12 + r() * 0.76 };
+}
+
+export async function logbookFor(user: string): Promise<{ signs: string[]; stations: string[] }> {
+  const [signs, stations] = await Promise.all([redis.hGetAll(K.signs(user)), redis.hGetAll(K.stations(user))]);
+  return { signs: Object.keys(signs), stations: Object.keys(stations) };
+}
 
 export async function dayForPost(postId: string | undefined, today: number): Promise<number> {
   if (!postId) return today;
@@ -113,4 +154,17 @@ export async function heardFor(day: number): Promise<Heard | null> {
   // cache for an hour even when empty, so quiet nights don't hammer the API
   await redis.set(`heard:${day}`, heard ? JSON.stringify(heard) : '', { expiration: new Date(Date.now() + 3_600_000) });
   return heard;
+}
+
+export async function badgesFor(user: string): Promise<string[]> {
+  return Object.keys(await redis.hGetAll(K.badges(user)));
+}
+
+/** Award any badges not held yet; returns the newly earned ones. */
+export async function award(user: string, day: number, ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const have = await redis.hGetAll(K.badges(user));
+  const fresh = ids.filter((id) => !(id in have));
+  if (fresh.length) await redis.hSet(K.badges(user), Object.fromEntries(fresh.map((id) => [id, String(day)])));
+  return fresh;
 }

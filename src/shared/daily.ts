@@ -24,7 +24,33 @@ export type Day = {
   transmitter: { x: number; y: number };
   story: string;
   signoff: string;
+  /** 0 (Monday, easy) to 5 (Saturday, hard). Sunday is a blackout night. */
+  level: number;
+  blackout: boolean;
+  weekday: string;
 };
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const LEVEL_NAMES = ['Clear skies', 'Light static', 'Choppy', 'Heavy static', 'Storm front', 'Solar flare'];
+
+// How hard a given night is. Difficulty climbs Monday to Saturday; Sunday the waterfall goes dark.
+export function nightOf(n: number): { level: number; blackout: boolean; weekday: string } {
+  const wd = new Date(EPOCH_MS + (n - 1) * DAY_MS).getUTCDay();
+  return { level: wd === 0 ? 3 : wd - 1, blackout: wd === 0, weekday: WEEKDAYS[wd] ?? 'Night' };
+}
+
+// Tuning parameters that follow from the difficulty.
+export function tuningFor(level: number) {
+  return {
+    decoys: 3 + level,
+    drift: 0.12 + level * 0.05,
+    lockWindow: 0.15 - level * 0.012,
+    flashMs: Math.max(220, 750 - level * 110), // how long each spoken digit stays on screen
+    morseUnit: Math.max(70, 120 - level * 9), // ms per morse dot
+    paintAmp: Math.max(0.55, 1.1 - level * 0.1), // how bright painted pictures and words are
+    interference: level >= 3, // painted words get broken up by noise
+  };
+}
 
 export function fnv(s: string): number {
   let h = 0x811c9dc5;
@@ -56,6 +82,7 @@ export function msToNextDay(now = Date.now()): number {
 
 const CALLSIGNS = ['WNTF', 'KXLR', 'VOIDLINE', 'ECHO-4', 'R404', 'NIGHTSIDE', 'LANTERN', 'GREYWATER', 'MERIDIAN', 'STILLWAVE'];
 const OPERATORS = ['Ilse, the night operator', 'M. Okafor, relief operator', 'Teodor at the desk', 'the last operator on shift', 'June, who stayed late', 'an operator who never gave a name'];
+const MORSE_HARD = ['BEACON', 'SILENCE', 'FREQUENCY', 'LANTERN', 'MIDNIGHT', 'OPERATOR', 'WHISPER', 'COMPASS', 'HORIZON', 'STATION'];
 const MORSE_WORDS = ['ECHO', 'MAST', 'LAMP', 'TIDE', 'RELAY', 'GHOST', 'NORTH', 'EMBER', 'STATIC', 'SIGNAL', 'TOWER', 'HOLLOW', 'CINDER', 'RIVER', 'ORBIT', 'QUIET', 'HARBOR', 'LOST', 'DRIFT', 'VAULT'];
 // Pictures the station paints into the static. Key is the answer, glyph is drawn.
 export const PICTURES: Record<string, string> = {
@@ -120,11 +147,13 @@ export function genDay(n: number): Day {
     ['morse', 'numbers', 'spectrum'],
     ['picture', 'morse', 'numbers'],
   ];
-  const order = orders[(n - 1) % orders.length] ?? orders[0]!;
+  const night = nightOf(n);
+  // blackout nights are played by ear: no pictures or words in a dark waterfall
+  const order = night.blackout ? (['numbers', 'morse', 'numbers'] as PuzzleType[]) : orders[(n - 1) % orders.length] ?? orders[0]!;
 
   const answerFor = (t: PuzzleType): string => {
     if (t === 'numbers') return String(Math.floor(R() * 9000) + 1000);
-    if (t === 'morse') return pick(MORSE_WORDS);
+    if (t === 'morse') return night.level >= 4 ? pick(MORSE_HARD) : pick(MORSE_WORDS);
     if (t === 'picture') return pick(Object.keys(PICTURES));
     return pick(SPECTRUM_WORDS);
   };
@@ -152,6 +181,7 @@ export function genDay(n: number): Day {
     transmitter: { x: 0.32 + R() * 0.58, y: 0.12 + R() * 0.76 },
     story,
     signoff: `If you can hear this, keep listening. Tomorrow at midnight, same dial.`,
+    ...night,
   };
 }
 
@@ -173,14 +203,22 @@ export const MORSE: Record<string, string> = {
 };
 
 // Scoring. Kept in shared code so the client can show the same breakdown the server records.
-export type ScoreParts = { speed: number; clean: number; fix: number; total: number };
+export type ScoreParts = { speed: number; clean: number; fix: number; bonus: number; total: number };
 
-export function scoreFor(ms: number, misses: number, assisted: boolean, fixDistance: number | null): ScoreParts {
+// Night bonus: harder nights pay more, blackout nights pay most. The scanner forfeits it.
+export function nightBonus(n: number, assisted: boolean): number {
+  if (assisted) return 0;
+  const night = nightOf(n);
+  return night.blackout ? 150 : night.level * 20;
+}
+
+export function scoreFor(ms: number, misses: number, assisted: boolean, fixDistance: number | null, n = 0): ScoreParts {
   const secs = ms / 1000;
   const speed = Math.round(Math.max(0, 500 - Math.max(0, secs - 30) * 2));
   const clean = Math.max(0, 300 - misses * 60 - (assisted ? 150 : 0));
   const fix = fixDistance === null ? 0 : Math.round(Math.max(0, 1 - fixDistance / 0.35) * 200);
-  return { speed, clean, fix, total: speed + clean + fix };
+  const bonus = n > 0 ? nightBonus(n, assisted) : 0;
+  return { speed, clean, fix, bonus, total: speed + clean + fix + bonus };
 }
 
 // A listener's bearing to the transmitter. Better runs give tighter bearings.
@@ -218,4 +256,43 @@ const REPLIES = [
 export function stationReply(day: number, user: string): string {
   const r = rng(fnv(`reply/${day}/${user}`));
   return (REPLIES[Math.floor(r() * REPLIES.length)] ?? REPLIES[0]!).replace('{u}', user);
+}
+
+// ---------- badges ----------
+export const BADGES: Record<string, { name: string; how: string }> = {
+  first_light: { name: 'First light', how: 'Log your first night' },
+  clean_ear: { name: 'Clean ear', how: 'A night with no misses' },
+  quick_hands: { name: 'Quick hands', how: 'All three fragments in under a minute' },
+  bullseye: { name: 'Bullseye', how: 'Fix within a hair of the transmitter' },
+  early_ear: { name: 'Early ear', how: 'One of the first three bearings of a night' },
+  lights_out: { name: 'Lights out', how: 'Clear a blackout night without the scanner' },
+  solar: { name: 'Flare rider', how: 'Clear a Saturday solar flare without the scanner' },
+  streak_3: { name: 'Regular', how: 'Three nights in a row' },
+  streak_7: { name: 'Night shift', how: 'Seven nights in a row' },
+  intercept: { name: 'Interceptor', how: 'Find the hidden second station' },
+  collector: { name: 'Archivist', how: 'Collect eight signs' },
+};
+
+// One hidden station a night: never drawn on the waterfall, only heard and felt on the needle.
+export function secretFor(n: number, avoid: number[]): number {
+  const r = rng(fnv(`secret/${n}`));
+  for (let g = 0; g < 200; g++) {
+    const f = Math.round((5 + r() * 24) * 100) / 100;
+    if (avoid.every((a) => Math.abs(a - f) > 1.4) && Math.abs(f - HOME_F) > 1.4) return f;
+  }
+  return 27.7;
+}
+
+const INTERCEPTS = [
+  'is anyone still on this frequency',
+  'the lamp is on because I left it on',
+  'do not tell Ilse I am still here',
+  'page fourteen of the log is under the floor',
+  'the bearings are lying to you, a little',
+  'eleven years is not that long, for a signal',
+  'I can hear you breathing on the line',
+  'tell the next one to listen lower',
+];
+export function interceptLine(n: number): string {
+  return INTERCEPTS[fnv(`icpt/${n}`) % INTERCEPTS.length] ?? INTERCEPTS[0]!;
 }

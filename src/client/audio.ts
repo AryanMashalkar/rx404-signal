@@ -88,8 +88,7 @@ export class Radio {
   }
 
   /** Key a word in morse. Calls onKey(true/false) for the lamp, in step with the sound. Returns total ms. */
-  morse(word: string, onKey: (down: boolean) => void, onLetter: (i: number) => void): number {
-    const unit = 110;
+  morse(word: string, onKey: (down: boolean) => void, onLetter: (i: number) => void, unit = 110): number {
     let t = 0;
     this.stopMorse();
     const at = (ms: number, fn: () => void) => this.timers.push(window.setTimeout(fn, ms));

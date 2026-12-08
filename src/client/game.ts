@@ -1,7 +1,7 @@
 import './game.css';
 import { showToast, navigateTo, context } from '@devvit/web/client';
 import type { Bearing, FixResponse, LeaderRow, Result, SolveResponse, StateResponse } from '../shared/api';
-import { HOME_F, MAX_F, MIN_F, MORSE, PICTURES, fnv, stationReply, genDay, msToNextDay, normalise, rng, type Day, type Fragment } from '../shared/daily';
+import { BADGES, HOME_F, LEVEL_NAMES, interceptLine, nightOf, secretFor, MAX_F, MIN_F, MORSE, PICTURES, fnv, nightBonus, tuningFor, stationReply, genDay, msToNextDay, normalise, rng, type Day, type Fragment } from '../shared/daily';
 import { Radio } from './audio';
 import { Waterfall } from './waterfall';
 import { drawMap, gridRef } from './map';
@@ -38,14 +38,22 @@ let bearings: Bearing[] = [];
 let fix: { x: number; y: number } | null = null;
 let txReveal: { x: number; y: number } | null = null;
 let decoys: { f: number; name: string; phase: number }[] = [];
+let tune = tuningFor(0);
+let practice = false;
+let secretF = -10;
+let intercepted = false;
+const freshBadges: string[] = [];
+let checkQ: Promise<unknown> = Promise.resolve();
+let assistPending = false;
+let wired = false;
 
 function makeDecoys(n: number) {
   const r = rng(fnv(`decoy/${n}`));
-  const names = ['a weather beacon reading tide tables', 'a looping time signal', 'a fishing fleet arguing about nets', 'a jazz station from another decade', 'a lighthouse ident in morse, not ours', 'an empty carrier with no voice'];
+  const names = ['a weather beacon reading tide tables', 'a looping time signal', 'a fishing fleet arguing about nets', 'a jazz station from another decade', 'a lighthouse ident in morse, not ours', 'an empty carrier with no voice', 'a numbers station in a language nobody here speaks', 'a child reading a bedtime story, years old', 'a ship asking for a weather report', 'a choir, very far away'];
   const out: { f: number; name: string; phase: number }[] = [];
-  for (let g = 0; out.length < 4 && g < 400; g++) {
+  for (let g = 0; out.length < tune.decoys && g < 800; g++) {
     const f = Math.round((5 + r() * 24) * 100) / 100;
-    const clear = day.fragments.every((fr) => Math.abs(fr.freq - f) > 1.6) && out.every((d) => Math.abs(d.f - f) > 1.6) && Math.abs(f - HOME_F) > 1.2;
+    const clear = day.fragments.every((fr) => Math.abs(fr.freq - f) > 1.6) && out.every((d) => Math.abs(d.f - f) > 1.6) && Math.abs(f - HOME_F) > 1.2 && Math.abs(f - secretF) > 1.2;
     if (clear) out.push({ f, name: names[Math.floor(r() * names.length)] ?? names[0]!, phase: r() * 6 });
   }
   return out;
@@ -71,14 +79,29 @@ async function boot() {
     return;
   }
   day = genDay(state.day);
+  tune = tuningFor(day.level);
+  const nightEl = $('night');
+  const meter = document.createElement('span');
+  meter.className = 'meter';
+  meter.setAttribute('aria-label', `difficulty ${day.level + 1} of 6`);
+  for (let i = 0; i < 6; i++) meter.append(Object.assign(document.createElement('i'), { className: i <= day.level ? 'on' : '' }));
+  const label = document.createElement('span');
+  label.textContent = day.blackout
+    ? `${day.weekday} blackout. The waterfall is down: tune by ear and by the needle. +150 bonus.`
+    : `${day.weekday}, ${LEVEL_NAMES[day.level]?.toLowerCase()}${day.level ? `. +${nightBonus(day.n, false)} bonus` : ''}`;
+  nightEl.replaceChildren(...(day.blackout ? [label] : [meter, label]));
+  nightEl.classList.toggle('blackout', day.blackout);
+  $('practice').onclick = startPractice;
+  $('practice2').onclick = startPractice;
   radio.voice = (fnv(day.operator) % 100) / 100;
-  $('tx').textContent = `TRANSMISSION #${state.day}`;
-  $('introKicker').textContent = `TRANSMISSION #${state.day} · ${day.callsign}`;
+  $('tx').textContent = `TX #${state.day}`;
+  $('introKicker').textContent = `Transmission #${state.day} · ${day.callsign} on the air`;
   $('introStory').textContent = state.day > 1 ? `Last night: ${genDay(state.day - 1).story}` : 'Night one. The relay station has been dark for eleven years. Tonight, something switched it back on.';
   $('introOps').textContent =
     state.operators === 0
       ? 'No one has found it yet tonight. Be the first bearing on the map.'
-      : `${state.operators} ${state.operators === 1 ? 'listener has' : 'listeners have'} tuned in tonight.` + (state.me.streak ? ` Your streak: ${state.me.streak}🔥 · ${state.me.title}.` : '');
+      : `${state.operators} ${state.operators === 1 ? 'listener has' : 'listeners have'} tuned in tonight.` + (state.me.streak ? ` Streak: ${state.me.streak} nights, ${state.me.title}.` : '');
+  if (state.me.logbook.signs.length) $('introOps').textContent += ` Logbook: ${state.me.logbook.signs.length}/${Object.keys(PICTURES).length} signs.`;
   if (state.heard) {
     $('heard').hidden = false;
     $('heardText').textContent = `u/${state.heard.user} wrote: “${state.heard.text}”`;
@@ -116,14 +139,39 @@ async function boot() {
 }
 
 // ---------- the receiver ----------
+function startPractice() {
+  practice = true;
+  cancelAnimationFrame(mapRaf);
+  day = genDay(100 + Math.floor(Math.random() * 900));
+  tune = tuningFor(day.level);
+  fragIdx = 0;
+  misses = 0;
+  assisted = false;
+  t0 = null;
+  tEnd = null;
+  answers.length = 0;
+  decoding = false;
+  drift = 0;
+  fix = null;
+  $('tx').textContent = `TAPE #${day.n}`;
+  $('clock').textContent = '00:00';
+  $('scan').textContent = 'Stuck? Use the scanner';
+  $('hint').hidden = false;
+  startRadio();
+  $('status').textContent = `Training tape: a ${day.weekday} night (${day.blackout ? 'blackout' : LEVEL_NAMES[day.level]?.toLowerCase()}). Nothing here is scored.`;
+}
+
 function startRadio() {
   show('radio');
   if (!state) return;
-  fall = new Waterfall($<HTMLCanvasElement>('fall'), fnv(`fall/${state.day}`));
-  decoys = makeDecoys(state.day);
-  buildScale();
+  fall = new Waterfall($<HTMLCanvasElement>('fall'), fnv(`fall/${day.n}`));
+  secretF = secretFor(day.n, day.fragments.map((f) => f.freq));
+  decoys = makeDecoys(day.n);
+  intercepted = false;
+  document.querySelector('.set')?.classList.toggle('dark', day.blackout);
   const ticks = document.getElementById('vuTicks');
-  if (ticks) {
+  if (!wired && ticks) {
+    buildScale();
     for (let i = 0; i <= 10; i++) {
       const a = (-55 + i * 11) * (Math.PI / 180);
       const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
@@ -137,9 +185,12 @@ function startRadio() {
     }
   }
   beginFragment(0);
-  wireControls();
   $('knob').classList.add('pulse');
-  requestAnimationFrame(loop);
+  if (!wired) {
+    wired = true;
+    wireControls();
+    requestAnimationFrame(loop);
+  }
 }
 
 function buildScale() {
@@ -158,7 +209,8 @@ function buildScale() {
   }
   const h = document.createElement('span');
   h.className = 'home';
-  h.textContent = '⌂';
+  h.textContent = 'H';
+  h.title = 'Home carrier';
   h.style.left = `${pct(HOME_F)}%`;
   scale.append(h);
 }
@@ -171,7 +223,7 @@ function beginFragment(i: number) {
   locked = false;
   decoding = false;
   stationF = frag().freq;
-  $('fragLabel').textContent = `FRAGMENT ${i + 1} / 3`;
+  $('fragLabel').textContent = `${practice ? 'TRAINING · ' : ''}FRAGMENT ${i + 1} / 3`;
   for (let k = 0; k < 3; k++) $(`dot${k}`).classList.toggle('on', k < i);
   $('decode').hidden = true;
   tuner().disabled = false;
@@ -188,11 +240,37 @@ function signalAt(f: number): number {
   const d = Math.abs(f - (stationF + drift));
   return Math.max(0, 1 - d / 2.6) ** 2.2;
 }
+// the hidden station barely moves the needle and never shows on the waterfall
+const secretAt = (f: number) => (intercepted ? 0 : Math.max(0, 1 - Math.abs(f - secretF) / 0.5) ** 2 * 0.55);
+
+function onIntercept() {
+  intercepted = true;
+  const line = interceptLine(day.n);
+  $('status').textContent = `Intercepted a second station at ${secretF.toFixed(2)} MHz: “${line}”`;
+  radio.chime();
+  if (radio.on) radio.speak(line);
+  try {
+    navigator.vibrate?.([20, 40, 20, 40, 60]);
+  } catch {
+    /* not supported */
+  }
+  if (practice || !state) return;
+  void api<{ ok: boolean; earned: string[] }>('/api/intercept', { day: state.day, f: secretF })
+    .then((r) => {
+      if (r.earned?.length) {
+        freshBadges.push(...r.earned);
+        showToast(`Badge earned: ${BADGES[r.earned[0]!]?.name ?? 'Interceptor'}`);
+        state?.me.badges.push(...r.earned);
+      }
+    })
+    .catch(() => undefined);
+}
 
 function setFreq(f: number) {
   if (decoding) return;
   if (t0 === null) {
     t0 = performance.now();
+    if (!practice && state) void api('/api/start', { day: state.day }).catch(() => undefined);
     $('hint').hidden = true;
     $('knob').classList.remove('pulse');
   }
@@ -203,16 +281,20 @@ function setFreq(f: number) {
 function render() {
   const f = +tuner().value;
   const s = signalAt(f);
-  const isLocked = Math.abs(f - (stationF + drift)) < 0.12;
+  const isLocked = Math.abs(f - (stationF + drift)) < tune.lockWindow;
   $('freq').textContent = f.toFixed(2);
   $('needle').style.left = `${pct(f)}%`;
   $('dialNeedle').style.left = `${pct(f)}%`;
-  const level = isLocked || decoding ? 1 : s;
+  const sec = decoding ? 0 : secretAt(f);
+  const level = isLocked || decoding ? 1 : Math.max(s, sec);
   $('vuNeedle').style.transform = `rotate(${-55 + level * 110 + (level < 1 ? (Math.random() - 0.5) * 6 * (1 - level) : 0)}deg)`;
   $('knob').style.transform = `rotate(${((f - MIN_F) / (MAX_F - MIN_F)) * 540 - 270}deg)`;
   tuner().setAttribute('aria-valuetext', `${f.toFixed(2)} megahertz, signal ${Math.round((isLocked ? 1 : s) * 100)} percent`);
   radio.update(s, isLocked || decoding);
-  if (!decoding) {
+  const nearSecret = !decoding && !intercepted && sec > 0.05 && s < 0.2;
+  if (nearSecret && Math.abs(f - secretF) < tune.lockWindow * 1.3) onIntercept();
+  else if (nearSecret) $('status').textContent = 'A second voice, very faint, nowhere on the waterfall. Hold still…';
+  else if (!decoding && !(intercepted && Math.abs(f - secretF) < 0.3)) {
     $('status').textContent =
       isLocked ? 'Locked.' : decoys.some((d) => Math.abs(f - d.f) < 0.15) ? `Wrong station: ${decoys.find((d) => Math.abs(f - d.f) < 0.15)?.name}. Keep hunting.` : s > 0.6 ? 'Voices under the static. Almost there.' : s > 0.2 ? 'Something faint. Keep tuning.' : Math.abs(f - HOME_F) < 0.3 ? 'The home carrier. Steady, but empty.' : 'Static. Keep tuning.';
   }
@@ -224,11 +306,12 @@ let lastStep = 0;
 function loop(now: number) {
   if (fall) {
     // the station drifts slowly unless you're holding it
-    if (!decoding) drift = Math.sin(now / 2600) * 0.18 + Math.sin(now / 900) * 0.04;
+    if (!decoding) drift = Math.sin(now / 2600) * tune.drift + Math.sin(now / 900) * (0.03 + tune.drift * 0.15);
     // the real station is faint and flickers until your receiver gets close; decoys are steadier
     const near = signalAt(+tuner().value);
     const flick = Math.max(0, Math.sin(now / 650 + Math.sin(now / 1900) * 2)) ** 3;
-    fall.carriers = [
+    fall.noise = 0.26 + (decoding && tune.interference ? 0.05 * day.level : 0);
+    fall.carriers = day.blackout && !decoding ? [] : [
       { f: HOME_F, amp: 0.6, width: 0.06 },
       ...decoys.map((d) => ({ f: d.f + Math.sin(now / 3000 + d.phase) * 0.05, amp: 0.32 + 0.12 * Math.sin(now / 900 + d.phase), width: 0.07 })),
       { f: stationF + drift, amp: decoding ? 0.95 : 0.1 + 0.3 * flick + 0.5 * near },
@@ -297,6 +380,7 @@ function wireControls() {
   $('scan').onclick = () => {
     if (decoding) return;
     assisted = true;
+    assistPending = true;
     $('scan').textContent = 'Scanner used tonight';
     const from = +tuner().value;
     const to = stationF + drift;
@@ -311,7 +395,7 @@ function wireControls() {
   $('sound').onclick = () => {
     if (radio.on) radio.disable();
     else radio.enable(1 + Math.floor(Math.log2((state?.operators ?? 0) + 1)));
-    $('sound').textContent = radio.on ? '🔊 Sound' : '🔇 Sound';
+    $('soundLbl').textContent = radio.on ? 'Sound on' : 'Sound off';
     $('sound').setAttribute('aria-pressed', String(radio.on));
     if (radio.on && decoding) playCue();
   };
@@ -351,6 +435,7 @@ function onLock() {
   $('status').textContent = `Locked on ${day.callsign} at ${stationF.toFixed(2)} MHz.`;
   $('prompt').textContent = prompts[f.type];
   $<HTMLDetailsElement>('chart').hidden = f.type !== 'morse';
+  (document.querySelector('.tape') as HTMLElement | null)?.toggleAttribute('hidden', f.type === 'picture' || f.type === 'spectrum');
   $('decode').hidden = false;
   $<HTMLInputElement>('answer').value = '';
   $<HTMLInputElement>('answer').inputMode = f.type === 'numbers' ? 'numeric' : 'text';
@@ -393,7 +478,7 @@ function playCue() {
     const glyphs = '░▒▓#%';
     [...f.answer].forEach((d, i) => {
       cueTimers.push(window.setTimeout(() => (cue.textContent = `${'· '.repeat(i)}${d}`), 900 + i * 1100));
-      cueTimers.push(window.setTimeout(() => (cue.textContent = `${'· '.repeat(i + 1)}${glyphs[i % glyphs.length]}`), 900 + i * 1100 + 750));
+      cueTimers.push(window.setTimeout(() => (cue.textContent = `${'· '.repeat(i + 1)}${glyphs[i % glyphs.length]}`), 900 + i * 1100 + tune.flashMs));
     });
     cueTimers.push(window.setTimeout(() => (cue.textContent = '· · · ·  (replay to hear it again)'), 900 + f.answer.length * 1100));
   } else if (f.type === 'morse') {
@@ -405,15 +490,18 @@ function playCue() {
       (down) => lamp.classList.toggle('on', down),
       (li) => {
         if (li > 0) shown += `${MORSE[word[li - 1] ?? ''] ?? ''}  `;
-        cue.textContent = shown.trim().replace(/\./g, '·').replace(/-/g, '–');
-      }
+        // on the hardest nights the transcript only appears once the whole word has been keyed
+        if (day.level >= 5 && li < word.length) cue.textContent = '· · ·  read the lamp';
+        else cue.textContent = shown.trim().replace(/\./g, '·').replace(/-/g, '–');
+      },
+      tune.morseUnit
     );
   } else if (f.type === 'picture') {
     cue.textContent = '';
     if (fall) {
       fall.clearText();
       const glyph = PICTURES[f.answer] ?? '?';
-      fall.write(glyph, stationF, 1.1, 64, '"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif');
+      fall.write(glyph, stationF, tune.paintAmp, 64, '"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif');
       if (reduce) fall.flush();
     }
   } else {
@@ -421,18 +509,27 @@ function playCue() {
     $('prompt').textContent = 'Words are forming in the waterfall above, at the station’s frequency. Read them and type what they say.';
     if (fall) {
       fall.clearText();
-      fall.write(f.answer, stationF, 1.05, 15);
-      fall.write(f.answer, stationF, 0.9, 15);
+      fall.write(f.answer, stationF, tune.paintAmp, 15);
+      if (!tune.interference) fall.write(f.answer, stationF, 0.9, 15);
       if (reduce) fall.flush();
     }
     radio.speak('');
   }
 }
 
+// every decode attempt is also logged on the server, in order, so misses count there too
+function report(answer: string) {
+  if (practice || !state) return;
+  const body = { day: state.day, i: fragIdx, answer, assisted: assistPending };
+  assistPending = false;
+  checkQ = checkQ.then(() => api('/api/check', body)).catch(() => undefined);
+}
+
 function submitAnswer(): boolean {
   const input = $<HTMLInputElement>('answer');
   const f = frag();
   if (!input.value.trim()) return false;
+  report(input.value);
   if (normalise(input.value) !== normalise(f.answer)) {
     misses++;
     input.classList.remove('bad');
@@ -463,11 +560,13 @@ function submitAnswer(): boolean {
 async function finishRun() {
   tEnd = performance.now();
   const ms = Math.round(tEnd - (t0 ?? tEnd));
+  if (practice) return showPracticeDone(ms);
   $('status').textContent = 'All three fragments recovered. Logging your bearing…';
   $('decode').hidden = true;
   fall?.write(day.callsign, stationF, 1);
   let res: SolveResponse;
   try {
+    await checkQ;
     res = await api<SolveResponse>('/api/solve', { day: state?.day, answers, ms, misses, assisted });
   } catch {
     $('status').textContent = 'The log could not be sent. Check your connection and reopen the post.';
@@ -520,6 +619,10 @@ function showMap() {
     }
     state.me.streak = res.streak;
     state.me.title = res.title;
+    state.me.logbook = res.logbook;
+    state.me.badges = res.badges;
+    freshBadges.push(...res.earned);
+    if (res.earned.length) showToast(`${res.earned.length === 1 ? 'Badge' : `${res.earned.length} badges`} earned: ${res.earned.map((e) => BADGES[e]?.name ?? e).join(', ')}`);
     showResult(res.result, res.transmitter, res.top);
   };
 }
@@ -536,9 +639,11 @@ function showResult(result: Result | null, tx: { x: number; y: number } | null, 
     $('pSpeed').textContent = String(result.speed);
     $('pClean').textContent = String(result.clean);
     $('pFix').textContent = String(result.fix);
-    $('resStreak').textContent = state.me.streak ? `Streak ${state.me.streak}🔥 · ${state.me.title}` : '';
+    $('pBonus').textContent = String(result.bonus ?? 0);
+    const pctBeat = result.of > 1 ? Math.round(((result.of - result.rank) / (result.of - 1)) * 100) : 100;
+    $('resStreak').textContent = `${state.me.streak ? `Streak ${state.me.streak} nights · ${state.me.title} · ` : ''}better than ${pctBeat}% of tonight's listeners${state.me.best ? ` · best ever ${Math.max(state.me.best, result.score)}` : ''}`;
   } else {
-    $('resKicker').textContent = state.live ? 'TONIGHT' : 'TRANSMISSION ENDED';
+    $('resKicker').textContent = state.live ? 'Tonight' : 'Transmission ended';
     $('resScore').textContent = '—';
     $('resRank').textContent = state.live ? '' : 'You did not log this one. Here is where it was.';
     $('share').hidden = true;
@@ -561,7 +666,7 @@ function showResult(result: Result | null, tx: { x: number; y: number } | null, 
   $('share').onclick = async () => {
     if (!result || !state) return;
     const bars = '▮'.repeat(Math.max(1, Math.round(result.score / 200))) + '▯'.repeat(5 - Math.max(1, Math.round(result.score / 200)));
-    const text = `📻 RX-404 SIGNAL #${state.day} · ${result.score}/1000 ${bars}\n⏱ ${fmtTime(result.ms)} · ${result.misses} misses · fix ${gridRef({ x: result.fixX, y: result.fixY })} · #${result.rank} of ${result.of}`;
+    const text = `📻 RX-404 SIGNAL #${state.day} · ${day.blackout ? 'BLACKOUT' : day.weekday} · ${result.score} pts ${bars}\n⏱ ${fmtTime(result.ms)} · ${result.misses} misses · fix ${gridRef({ x: result.fixX, y: result.fixY })} · #${result.rank} of ${result.of}`;
     try {
       await navigator.clipboard.writeText(text);
       showToast('Log copied. Paste it in the comments.');
@@ -569,6 +674,16 @@ function showResult(result: Result | null, tx: { x: number; y: number } | null, 
       showToast(text);
     }
   };
+  renderLogbook();
+  renderBadges();
+  const rivalEl = $('rival');
+  rivalEl.textContent = '';
+  if (result && result.rank > 1) {
+    const ahead = top[result.rank - 2];
+    if (ahead) rivalEl.textContent = `u/${ahead.user} is ${ahead.score - result.score} pts ahead of you. Tomorrow, then.`;
+  } else if (result && result.of > 1) rivalEl.textContent = `Top of the board tonight. ${result.of - 1} ${result.of === 2 ? 'listener is' : 'listeners are'} chasing you.`;
+  const tomorrow = nightOf(state.day + 1);
+  $('tomorrow').textContent = `Tomorrow: ${tomorrow.weekday}, ${tomorrow.blackout ? 'a blackout night. The waterfall goes dark, +150 bonus.' : `${LEVEL_NAMES[tomorrow.level]?.toLowerCase()}.`} Don't break the streak.`;
   if (!state.live) {
     const b = Object.assign(document.createElement('button'), { className: 'big', textContent: 'Tune in to tonight’s transmission' });
     b.onclick = () => navigateTo(`https://www.reddit.com/r/${context.subredditName ?? ''}`);
@@ -584,6 +699,74 @@ function showResult(result: Result | null, tx: { x: number; y: number } | null, 
     if (!reduce) mapRaf = requestAnimationFrame(anim);
   };
   anim();
+}
+
+function showPracticeDone(ms: number) {
+  show('result');
+  $('resKicker').textContent = `Training tape #${day.n}, a ${day.weekday} night`;
+  $('resScore').textContent = fmtTime(ms);
+  $('resOut').textContent = 'time';
+  $('resRank').textContent = `${misses} ${misses === 1 ? 'miss' : 'misses'}${assisted ? ' · scanner used' : ''} · not scored. Tonight's transmission is the one that counts.`;
+  for (const id of ['pSpeed', 'pClean', 'pFix', 'pBonus']) $(id).textContent = '—';
+  $('broadcast').textContent = `“${day.story}”\n— an old tape from the ${day.callsign} archive`;
+  $('share').hidden = true;
+  $('resStreak').textContent = '';
+  const b = Object.assign(document.createElement('button'), { className: 'big', textContent: 'Back to tonight' });
+  b.onclick = () => location.reload();
+  $('next').replaceChildren(b);
+  const canvas = $<HTMLCanvasElement>('mapr');
+  cancelAnimationFrame(mapRaf);
+  drawMap(canvas, fnv(`map/${day.n}`), { bearings: [], me: null, post: null, fix: null, transmitter: day.transmitter, pulse: 0 });
+}
+
+function renderBadges() {
+  if (!state) return;
+  const have = new Set(state.me.badges);
+  const ids = Object.keys(BADGES);
+  $('badgeCount').textContent = `${ids.filter((i) => have.has(i)).length} of ${ids.length}`;
+  $('badges').replaceChildren(
+    ...ids
+      .sort((a, b) => Number(have.has(b)) - Number(have.has(a)))
+      .map((id) => {
+        const b = BADGES[id]!;
+        const li = document.createElement('li');
+        li.className = have.has(id) ? (freshBadges.includes(id) ? 'got fresh' : 'got') : '';
+        const n = document.createElement('b');
+        n.textContent = b.name;
+        const h = document.createElement('small');
+        h.textContent = b.how;
+        li.append(n, h);
+        return li;
+      })
+  );
+}
+
+function renderLogbook() {
+  if (!state) return;
+  const log = state.me.logbook;
+  const all = Object.keys(PICTURES);
+  $('logCount').textContent = `${log.signs.length} of ${all.length} signs · ${log.stations.length} stations heard`;
+  // collected signs first, in the order of the deck; empty slots stay numbered
+  let slot = 0;
+  $('logGrid').replaceChildren(
+    ...all.map((k) => {
+      slot++;
+      const got = log.signs.includes(k);
+      const el = document.createElement('span');
+      el.className = got ? 'got' : 'empty';
+      if (got) {
+        const g = document.createElement('b');
+        g.textContent = PICTURES[k] ?? '';
+        const l = document.createElement('small');
+        l.textContent = k.toLowerCase();
+        el.append(g, l);
+      } else {
+        el.textContent = String(slot).padStart(2, '0');
+      }
+      el.setAttribute('aria-label', got ? `${k.toLowerCase()}, collected` : `sign ${slot}, not seen yet`);
+      return el;
+    })
+  );
 }
 
 function tickNext() {

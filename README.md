@@ -15,6 +15,31 @@
 4. **Triangulate.** Your run becomes a bearing line on tonight's map, tighter if you decoded cleanly and didn't use the scanner. Tap where the lines cross to log your fix. Early listeners have fewer lines to go on, while later ones benefit from the crowd.
 5. **Score (out of 1000):** speed 500, clean decode 300, fix accuracy 200. Then the final broadcast, the transmitter's location, tonight's leaderboard, your streak and flair, and a spoiler-free log to paste in the comments.
 
+## Nights of the week
+
+- **Monday to Saturday ramp:** each day gets harder, from *Clear skies* to *Solar flare*. You get more decoy stations, faster drift and a tighter lock window. Morse is keyed faster with longer words, digits flash more briefly, and painted pictures and words get fainter and broken up by interference.
+- **Sunday blackout:** the waterfall goes dark, so you hunt by ear and by the signal needle. Fragments are voice and lamp only, and the night pays a +150 bonus.
+- **Night bonus:** harder nights add up to +100 points. Using the scanner forfeits the bonus.
+- **Training tapes:** practise on random archived nights at any difficulty, unscored, before or after tonight's run.
+
+## Fair play
+
+- **Server-timed runs:** the clock starts on the server when you first touch the dial.
+- **Server-checked decodes:** every attempt is checked and counted on the server, so misses can't be hidden.
+- **Hidden transmitter:** the transmitter's position comes from a secret kept only in server Redis, so reading the client code doesn't give it away.
+- **One run per player per night:** each listener logs one result a night.
+- **Dependencies:** `npm audit` reports 0 vulnerabilities.
+
+## Badges, rivals and the hidden station
+
+- **Badges:** 11 to earn, checked on the server: Bullseye, Clean ear, Early ear, Lights out, Flare rider, Night shift and more.
+- **Rival line:** after each run you see who is just ahead of you and by how many points.
+- **Hidden station:** every night a second station is on the air. It never shows on the waterfall, so you find it by ear and by the needle. It plays one line of the story and awards Interceptor.
+
+## Logbook
+
+Each night's sign and station goes into your logbook. There are 16 signs to collect across the 30-night arc, and the result screen previews tomorrow's difficulty.
+
 ## Reddit-native
 - **The station talks back:** each night the app replies on the new post to the previous night's top comment, and the reply shows in the game's intro.
 - One post per night from the scheduler (`0 0 * * *` UTC), plus a mod menu item to post it by hand.

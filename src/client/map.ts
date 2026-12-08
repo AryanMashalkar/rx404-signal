@@ -106,12 +106,17 @@ export function drawMap(canvas: HTMLCanvasElement, seed: number, v: MapView): vo
   const relay = coast[Math.floor(10 + r() * 40)]!;
   c.fillStyle = '#e9c58e';
   c.beginPath(); c.moveTo(relay[0], relay[1] - 18); c.lineTo(relay[0] - 6, relay[1]); c.lineTo(relay[0] + 6, relay[1]); c.closePath(); c.fill();
-  c.font = `${Math.round(S / 42)}px ui-monospace,monospace`;
+  c.font = `${Math.round(S / 42)}px "IBM Plex Mono",ui-monospace,monospace`;
   c.fillText('OLD RELAY', relay[0] + 10, relay[1] - 4);
+  // once bearings are on the map, the terrain steps back so the lines read first
+  if (v.bearings.length) {
+    c.fillStyle = 'rgba(10,6,8,0.42)';
+    c.fillRect(0, 0, S, S);
+  }
   // grid
-  c.strokeStyle = 'rgba(241,230,214,0.07)';
+  c.strokeStyle = 'rgba(241,230,214,0.06)';
   c.lineWidth = 1;
-  c.font = `${Math.round(S / 40)}px ui-monospace,monospace`;
+  c.font = `${Math.round(S / 40)}px "IBM Plex Mono",ui-monospace,monospace`;
   c.fillStyle = 'rgba(241,230,214,0.4)';
   for (let i = 1; i < 10; i++) {
     const p = (i / 10) * S;
@@ -133,6 +138,32 @@ export function drawMap(canvas: HTMLCanvasElement, seed: number, v: MapView): vo
   // bearings
   const L = S * 1.6;
   const n = v.bearings.length;
+  // where the bearings cross: a warm cloud that builds up where the crowd agrees
+  if (n > 1 && (v.reveal === undefined || v.reveal >= 1)) {
+    const pts: [number, number][] = [];
+    for (let i = 0; i < n; i++)
+      for (let j = i + 1; j < n; j++) {
+        const a = v.bearings[i]!, b = v.bearings[j]!;
+        const dax = Math.cos(a.angle), day = Math.sin(a.angle), dbx = Math.cos(b.angle), dby = Math.sin(b.angle);
+        const den = dax * dby - day * dbx;
+        if (Math.abs(den) < 0.05) continue;
+        const t = ((b.x - a.x) * dby - (b.y - a.y) * dbx) / den;
+        const u = ((b.x - a.x) * day - (b.y - a.y) * dax) / den;
+        if (t <= 0 || u <= 0) continue;
+        const px = a.x + dax * t, py = a.y + day * t;
+        if (px > 0 && px < 1 && py > 0 && py < 1) pts.push([px * S, py * S]);
+      }
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    for (const [px, py] of pts.slice(0, 300)) {
+      const gr = c.createRadialGradient(px, py, 0, px, py, S * 0.07);
+      gr.addColorStop(0, `rgba(255,179,71,${Math.min(0.5, 2.2 / Math.max(1, pts.length))})`);
+      gr.addColorStop(1, 'rgba(255,179,71,0)');
+      c.fillStyle = gr;
+      c.fillRect(px - S * 0.07, py - S * 0.07, S * 0.14, S * 0.14);
+    }
+    c.restore();
+  }
   v.bearings.forEach((b, idx) => {
     const grow = v.reveal === undefined ? 1 : Math.max(0, Math.min(1, (v.reveal * (n + 1)) - idx));
     if (grow <= 0) return;
@@ -145,13 +176,13 @@ export function drawMap(canvas: HTMLCanvasElement, seed: number, v: MapView): vo
     c.lineTo(x + Math.cos(b.angle - spread) * L * grow, y + Math.sin(b.angle - spread) * L * grow);
     c.lineTo(x + Math.cos(b.angle + spread) * L * grow, y + Math.sin(b.angle + spread) * L * grow);
     c.closePath();
-    c.fillStyle = mine ? 'rgba(255,92,97,0.10)' : 'rgba(157,255,122,0.035)';
+    c.fillStyle = mine ? 'rgba(255,92,97,0.10)' : 'rgba(157,255,122,0.025)';
     c.fill();
     c.beginPath();
     c.moveTo(x, y);
     c.lineTo(x + Math.cos(b.angle) * L * grow, y + Math.sin(b.angle) * L * grow);
-    c.strokeStyle = mine ? 'rgba(255,92,97,0.95)' : 'rgba(157,255,122,0.45)';
-    c.lineWidth = mine ? 3 : 1.5;
+    c.strokeStyle = mine ? 'rgba(255,92,97,0.95)' : 'rgba(190,240,170,0.55)';
+    c.lineWidth = mine ? 3 : 1.25;
     c.stroke();
     c.beginPath();
     c.arc(x, y, mine ? 7 : 4, 0, Math.PI * 2);
